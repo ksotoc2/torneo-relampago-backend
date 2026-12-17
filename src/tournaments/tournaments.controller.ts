@@ -13,6 +13,7 @@ import { AdminGuard } from '../auth/admin.guard';
 import {
   CreateTournamentDto,
   PreviewFixtureDto,
+  SaveFixtureOptionDto,
   UpdateMatchScoreDto,
   UpdateTeamsDto,
 } from './dto/tournament.dto';
@@ -44,13 +45,50 @@ export class TournamentsController {
     return this.tournamentsService.createTournament(dto);
   }
 
-  @Post(':id/regenerate-fixture')
+  @Post(':id/fixtures')
   @UseGuards(AdminGuard)
-  regenerate(
+  saveFixture(
     @Param('id', ParseIntPipe) id: number,
-    @Body() dto: PreviewFixtureDto,
+    @Body() dto: SaveFixtureOptionDto,
   ) {
-    return this.tournamentsService.regenerateFixture(id, dto);
+    return this.tournamentsService.saveFixtureOption(id, dto);
+  }
+
+  @Patch(':id/fixtures/:fixtureId')
+  @UseGuards(AdminGuard)
+  updateFixture(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('fixtureId', ParseIntPipe) fixtureId: number,
+    @Body() dto: SaveFixtureOptionDto,
+  ) {
+    return this.tournamentsService.updateFixtureOption(id, fixtureId, dto);
+  }
+
+  @Post(':id/fixtures/:fixtureId/lock')
+  @UseGuards(AdminGuard)
+  lockFixture(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('fixtureId', ParseIntPipe) fixtureId: number,
+  ) {
+    return this.tournamentsService.lockFixtureOption(id, fixtureId);
+  }
+
+  @Post(':id/fixtures/:fixtureId/select')
+  @UseGuards(AdminGuard)
+  selectFixture(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('fixtureId', ParseIntPipe) fixtureId: number,
+  ) {
+    return this.tournamentsService.selectFixtureOption(id, fixtureId);
+  }
+
+  @Delete(':id/fixtures/:fixtureId')
+  @UseGuards(AdminGuard)
+  deleteFixture(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('fixtureId', ParseIntPipe) fixtureId: number,
+  ) {
+    return this.tournamentsService.deleteFixtureOption(id, fixtureId);
   }
 
   @Patch(':id/teams')

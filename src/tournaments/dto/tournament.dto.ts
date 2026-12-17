@@ -5,6 +5,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
@@ -47,6 +48,37 @@ export class DayConfigDto {
   matchCount!: number;
 }
 
+export class GeneratedMatchDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  dayNumber!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  orderInDay!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  globalOrder!: number;
+
+  @IsString()
+  @Matches(/^[0-2]\d:[0-5]\d$/)
+  scheduledTime!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  homeSlot!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  awaySlot!: number;
+}
+
 export class PreviewFixtureDto {
   @Type(() => Number)
   @IsInt()
@@ -61,7 +93,7 @@ export class PreviewFixtureDto {
   days!: DayConfigDto[];
 }
 
-export class CreateTournamentDto extends PreviewFixtureDto {
+export class CreateTournamentDto {
   @IsString()
   @IsNotEmpty({ message: 'El nombre del campeonato es obligatorio' })
   @MaxLength(140)
@@ -91,6 +123,23 @@ export class CreateTournamentDto extends PreviewFixtureDto {
   lossPoints?: number;
 }
 
+export class SaveFixtureOptionDto extends PreviewFixtureDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  label?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => GeneratedMatchDto)
+  matches?: GeneratedMatchDto[];
+
+  @IsOptional()
+  @IsObject()
+  audit?: Record<string, any>;
+}
+
 export class UpdateTeamSlotDto {
   @Type(() => Number)
   @IsInt()
@@ -101,6 +150,16 @@ export class UpdateTeamSlotDto {
   @IsString()
   @MaxLength(100)
   realName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  delegateOne?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  delegateTwo?: string;
 
   @IsOptional()
   @IsString()
