@@ -1,0 +1,80 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { AdminGuard } from '../auth/admin.guard';
+import {
+  CreateTournamentDto,
+  PreviewFixtureDto,
+  UpdateMatchScoreDto,
+  UpdateTeamsDto,
+} from './dto/tournament.dto';
+import { TournamentsService } from './tournaments.service';
+
+@Controller('tournaments')
+export class TournamentsController {
+  constructor(private readonly tournamentsService: TournamentsService) {}
+
+  @Get()
+  list() {
+    return this.tournamentsService.listTournaments();
+  }
+
+  @Get(':id')
+  detail(@Param('id', ParseIntPipe) id: number) {
+    return this.tournamentsService.getTournamentDetail(id);
+  }
+
+  @Post('preview-fixture')
+  @UseGuards(AdminGuard)
+  previewFixture(@Body() dto: PreviewFixtureDto) {
+    return this.tournamentsService.previewFixture(dto);
+  }
+
+  @Post()
+  @UseGuards(AdminGuard)
+  create(@Body() dto: CreateTournamentDto) {
+    return this.tournamentsService.createTournament(dto);
+  }
+
+  @Post(':id/regenerate-fixture')
+  @UseGuards(AdminGuard)
+  regenerate(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: PreviewFixtureDto,
+  ) {
+    return this.tournamentsService.regenerateFixture(id, dto);
+  }
+
+  @Patch(':id/teams')
+  @UseGuards(AdminGuard)
+  updateTeams(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateTeamsDto,
+  ) {
+    return this.tournamentsService.updateTeams(id, dto);
+  }
+
+  @Patch(':id/matches/:matchId')
+  @UseGuards(AdminGuard)
+  updateMatch(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('matchId', ParseIntPipe) matchId: number,
+    @Body() dto: UpdateMatchScoreDto,
+  ) {
+    return this.tournamentsService.updateMatchScore(id, matchId, dto);
+  }
+
+  @Delete(':id')
+  @UseGuards(AdminGuard)
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.tournamentsService.deleteTournament(id);
+  }
+}

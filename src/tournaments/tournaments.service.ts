@@ -1,0 +1,499 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DatabaseService } from '../db/database.service';
+import {
+  DayConfigInput,
+  FixtureAudit,
+  generateTournamentFixture,
+} from '../fixture/fixture-generator';
+import {
+  CreateTournamentDto,
+  PreviewFixtureDto,
+  UpdateMatchScoreDto,
+  UpdateTeamsDto,
+} from './dto/tournament.dto';
+
+const TEAM_PALETTE = [
+  '#2563eb',
+  '#dc2626',
+  '#16a34a',
+  '#d97706',
+  '#7c3aed',
+  '#0891b2',
+  '#db2777',
+  '#4f46e5',
+  '#059669',
+  '#ea580c',
+  '#0284c7',
+  '#9333ea',
+];
+
+export interface StandingRow {
+  slotNumber: number;
+  placeholderName: string;
+  realName: string | null;
+  displayName: string;
+  color: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDiff: number;
+  points: number;
+}
+
+@Injectable()
+export class TournamentsService {
+  constructor(private readonly db: DatabaseService) {}
+
+  previewFixture(dto: PreviewFixtureDto) {
+    return generateTournamentFixture(dto.teamCount, dto.days);
+  }
+
+  async listTournaments() {
+    return this.db.select('tournaments', {}, 'created_at.desc,id.desc');
+  }
+
+  async getTournamentDetail(id: number) {
+    const [tournament] = await this.db.select('tournaments', { id });
+    if (!tournament) {
+      throw new NotFoundException(`Campeonato #${id} no encontrado`);
+    }
+
+    const [days, teamSlots, matches] = await Promise.all([
+      this.db.select('tournament_days', { tournament_id: id }, 'day_number.asc'),
+      this.db.select('team_slots', { tournament_id: id }, 'slot_number.asc'),
+      this.db.select(
+        'matches',
+        { tournament_id: id },
+        'day_number.asc,order_in_day.asc',
+      ),
+    ]);
+
+    const standings = this.computeStandings(tournament, teamSlots, matches);
+    const audit = this.computeAuditFromSaved(
+      Number(tournament.team_count),
+      days,
+      matches,
+    );
+
+    return {
+      tournament,
+      days,
+      teamSlots,
+      matches,
+      standings,
+      audit,
+    };
+  }
+
+  async createTournament(dto: CreateTournamentDto) {
+    const generated = generateTournamentFixture(dto.teamCount, dto.days);
+
+    const [tournament] = await this.db.insert('tournaments', {
+      name: dto.name.trim(),
+      sport: (dto.sport || 'Fútbol').trim(),
+      team_count: dto.teamCount,
+      days_count: dto.days.length,
+      win_points: dto.winPoints ?? 3,
+      draw_points: dto.drawPoints ?? 1,
+      loss_points: dto.lossPoints ?? 0,
+      status: 'active',
+    });
+
+    const tournamentId = Number(tournament.id);
+
+    await this.db.insert(
+      'tournament_days',
+      dto.days.map((d) => ({
+        tournament_id: tournamentId,
+        day_number: d.dayNumber,
+        label: d.label.trim(),
+        event_date: d.eventDate || null,
+        start_time: d.startTime,
+        end_time: d.endTime,
+        match_count: d.matchCount,
+      })),
+    );
+
+    await this.db.insert(
+      'team_slots',
+      Array.from({ length: dto.teamCount }, (_, idx) => ({
+        tournament_id: tournamentId,
+        slot_number: idx + 1,
+        placeholder_name: `Equipo ${idx + 1}`,
+        real_name: null,
+        delegation: '',
+        color: TEAM_PALETTE[idx % TEAM_PALETTE.length],
+      })),
+    );
+
+    await this.db.insert(
+      'matches',
+      generated.matches.map((m) => ({
+        tournament_id: tournamentId,
+        day_number: m.dayNumber,
+        order_in_day: m.orderInDay,
+        global_order: m.globalOrder,
+        scheduled_time: m.scheduledTime,
+        home_slot: m.homeSlot,
+        away_slot: m.awaySlot,
+        status: 'scheduled',
+        notes: '',
+      })),
+    );
+
+    return this.getTournamentDetail(tournamentId);
+  }
+
+  async regenerateFixture(id: number, dto: PreviewFixtureDto) {
+    const [tournament] = await this.db.select('tournaments', { id });
+    if (!tournament) {
+      throw new NotFoundException(`Campeonato #${id} no encontrado`);
+    }
+
+    const generated = generateTournamentFixture(dto.teamCount, dto.days);
+
+    await this.db.update(
+      'tournaments',
+      { id },
+      {
+        team_count: dto.teamCount,
+        days_count: dto.days.length,
+      },
+    );
+
+    // Replace days & matches
+    await this.db.delete('tournament_days', { tournament_id: id });
+    await this.db.delete('matches', { tournament_id: id });
+
+    await this.db.insert(
+      'tournament_days',
+      dto.days.map((d) => ({
+        tournament_id: id,
+        day_number: d.dayNumber,
+        label: d.label.trim(),
+        event_date: d.eventDate || null,
+        start_time: d.startTime,
+        end_time: d.endTime,
+        match_count: d.matchCount,
+      })),
+    );
+
+    // Sync team_slots if teamCount changed
+    const existingSlots = await this.db.select(
+      'team_slots',
+      { tournament_id: id },
+      'slot_number.asc',
+    );
+    if (existingSlots.length !== dto.teamCount) {
+      const bySlot = new Map<number, any>(
+        existingSlots.map((s) => [Number(s.slot_number), s]),
+      );
+      await this.db.delete('team_slots', { tournament_id: id });
+      await this.db.insert(
+        'team_slots',
+        Array.from({ length: dto.teamCount }, (_, idx) => {
+          const slotNum = idx + 1;
+          const prev = bySlot.get(slotNum);
+          return {
+            tournament_id: id,
+            slot_number: slotNum,
+            placeholder_name: `Equipo ${slotNum}`,
+            real_name: prev?.real_name ?? null,
+            delegation: prev?.delegation ?? '',
+            color: prev?.color ?? TEAM_PALETTE[idx % TEAM_PALETTE.length],
+          };
+        }),
+      );
+    }
+
+    await this.db.insert(
+      'matches',
+      generated.matches.map((m) => ({
+        tournament_id: id,
+        day_number: m.dayNumber,
+        order_in_day: m.orderInDay,
+        global_order: m.globalOrder,
+        scheduled_time: m.scheduledTime,
+        home_slot: m.homeSlot,
+        away_slot: m.awaySlot,
+        status: 'scheduled',
+        notes: '',
+      })),
+    );
+
+    return this.getTournamentDetail(id);
+  }
+
+  async updateTeams(id: number, dto: UpdateTeamsDto) {
+    const [tournament] = await this.db.select('tournaments', { id });
+    if (!tournament) {
+      throw new NotFoundException(`Campeonato #${id} no encontrado`);
+    }
+
+    for (const team of dto.teams) {
+      const payload: Record<string, any> = {};
+      if (team.realName !== undefined) {
+        const trimmed = (team.realName || '').trim();
+        payload.real_name = trimmed.length > 0 ? trimmed : null;
+      }
+      if (team.delegation !== undefined) {
+        payload.delegation = team.delegation.trim();
+      }
+      if (team.color !== undefined) {
+        payload.color = team.color;
+      }
+      if (Object.keys(payload).length > 0) {
+        await this.db.update(
+          'team_slots',
+          { tournament_id: id, slot_number: team.slotNumber },
+          payload,
+        );
+      }
+    }
+
+    return this.getTournamentDetail(id);
+  }
+
+  async updateMatchScore(
+    tournamentId: number,
+    matchId: number,
+    dto: UpdateMatchScoreDto,
+  ) {
+    const [match] = await this.db.select('matches', {
+      id: matchId,
+      tournament_id: tournamentId,
+    });
+    if (!match) {
+      throw new NotFoundException(`Partido #${matchId} no encontrado`);
+    }
+
+    const homeScore =
+      dto.homeScore !== undefined ? dto.homeScore : match.home_score;
+    const awayScore =
+      dto.awayScore !== undefined ? dto.awayScore : match.away_score;
+
+    let status = dto.status || match.status;
+    if (homeScore !== null && awayScore !== null) {
+      status = 'played';
+    } else if (homeScore === null && awayScore === null) {
+      status = 'scheduled';
+    } else {
+      throw new BadRequestException(
+        'Debes ingresar ambos marcadores (local y visitante) o dejar ambos vacíos.',
+      );
+    }
+
+    await this.db.update(
+      'matches',
+      { id: matchId, tournament_id: tournamentId },
+      {
+        home_score: homeScore,
+        away_score: awayScore,
+        status,
+        notes: dto.notes !== undefined ? dto.notes.trim() : match.notes,
+      },
+    );
+
+    return this.getTournamentDetail(tournamentId);
+  }
+
+  async deleteTournament(id: number) {
+    const deleted = await this.db.delete('tournaments', { id });
+    if (deleted.length === 0) {
+      throw new NotFoundException(`Campeonato #${id} no encontrado`);
+    }
+    return { deleted: true, id };
+  }
+
+  private computeStandings(
+    tournament: any,
+    teamSlots: any[],
+    matches: any[],
+  ): StandingRow[] {
+    const winPts = Number(tournament.win_points ?? 3);
+    const drawPts = Number(tournament.draw_points ?? 1);
+    const lossPts = Number(tournament.loss_points ?? 0);
+
+    const map = new Map<number, StandingRow>();
+    for (const slot of teamSlots) {
+      const slotNumber = Number(slot.slot_number);
+      map.set(slotNumber, {
+        slotNumber,
+        placeholderName: slot.placeholder_name,
+        realName: slot.real_name || null,
+        displayName: slot.real_name || slot.placeholder_name,
+        color: slot.color || '#2563eb',
+        played: 0,
+        won: 0,
+        drawn: 0,
+        lost: 0,
+        goalsFor: 0,
+        goalsAgainst: 0,
+        goalDiff: 0,
+        points: 0,
+      });
+    }
+
+    for (const m of matches) {
+      if (
+        m.status !== 'played' ||
+        m.home_score === null ||
+        m.away_score === null
+      ) {
+        continue;
+      }
+      const home = map.get(Number(m.home_slot));
+      const away = map.get(Number(m.away_slot));
+      if (!home || !away) continue;
+
+      const hs = Number(m.home_score);
+      const as = Number(m.away_score);
+
+      home.played++;
+      away.played++;
+      home.goalsFor += hs;
+      home.goalsAgainst += as;
+      away.goalsFor += as;
+      away.goalsAgainst += hs;
+
+      if (hs > as) {
+        home.won++;
+        home.points += winPts;
+        away.lost++;
+        away.points += lossPts;
+      } else if (hs < as) {
+        away.won++;
+        away.points += winPts;
+        home.lost++;
+        home.points += lossPts;
+      } else {
+        home.drawn++;
+        away.drawn++;
+        home.points += drawPts;
+        away.points += drawPts;
+      }
+
+      home.goalDiff = home.goalsFor - home.goalsAgainst;
+      away.goalDiff = away.goalsFor - away.goalsAgainst;
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (b.points !== a.points) return b.points - a.points;
+      if (b.goalDiff !== a.goalDiff) return b.goalDiff - a.goalDiff;
+      if (b.goalsFor !== a.goalsFor) return b.goalsFor - a.goalsFor;
+      return a.slotNumber - b.slotNumber;
+    });
+  }
+
+  private computeAuditFromSaved(
+    teamCount: number,
+    days: any[],
+    matches: any[],
+  ): FixtureAudit {
+    const activeDays = days
+      .filter((d) => Number(d.match_count) > 0)
+      .map((d) => Number(d.day_number));
+
+    const firstOfDayDays: Record<number, number[]> = {};
+    const matchesPerDay: Record<number, Record<number, number>> = {};
+    const lastDay: Record<number, number> = {};
+    const lastOrder: Record<number, number> = {};
+    const consecutiveByTeam: Record<number, number> = {};
+    const minRestByTeam: Record<number, number | null> = {};
+
+    for (let t = 1; t <= teamCount; t++) {
+      firstOfDayDays[t] = [];
+      matchesPerDay[t] = {};
+      for (const d of activeDays) matchesPerDay[t][d] = 0;
+      consecutiveByTeam[t] = 0;
+      minRestByTeam[t] = null;
+    }
+
+    let firstOfDayViolations = 0;
+    let consecutiveViolations = 0;
+    let sameDayRepeatPairs = 0;
+    let twoOrMoreRestPairs = 0;
+    let oneMatchRestPairs = 0;
+
+    for (const m of matches) {
+      const dayNumber = Number(m.day_number);
+      const orderInDay = Number(m.order_in_day);
+      for (const t of [Number(m.home_slot), Number(m.away_slot)]) {
+        if (!matchesPerDay[t]) continue;
+        matchesPerDay[t][dayNumber] = (matchesPerDay[t][dayNumber] || 0) + 1;
+        if (orderInDay === 1) {
+          firstOfDayDays[t].push(dayNumber);
+          if (firstOfDayDays[t].length > 1) firstOfDayViolations++;
+        }
+        if (lastDay[t] === dayNumber) {
+          sameDayRepeatPairs++;
+          const rest = orderInDay - lastOrder[t] - 1;
+          if (minRestByTeam[t] === null || rest < minRestByTeam[t]!) {
+            minRestByTeam[t] = rest;
+          }
+          if (rest === 0) {
+            consecutiveViolations++;
+            consecutiveByTeam[t]++;
+          } else if (rest === 1) {
+            oneMatchRestPairs++;
+          } else {
+            twoOrMoreRestPairs++;
+          }
+        }
+        lastDay[t] = dayNumber;
+        lastOrder[t] = orderInDay;
+      }
+    }
+
+    const warnings: string[] = [];
+    if (activeDays.length * 2 > teamCount) {
+      warnings.push(
+        `Con ${teamCount} equipos y ${activeDays.length} días activos, algún equipo debe repetir apertura.`,
+      );
+    }
+    if (consecutiveViolations > 0) {
+      warnings.push(
+        `Se detectaron ${consecutiveViolations} cruces seguidos en el mismo día.`,
+      );
+    } else if (oneMatchRestPairs > 0) {
+      warnings.push(
+        `Sin partidos seguidos; ${oneMatchRestPairs} cruce(s) del mismo día tienen 1 partido de descanso.`,
+      );
+    }
+
+    const perTeam = Array.from({ length: teamCount }, (_, i) => {
+      const t = i + 1;
+      return {
+        slotNumber: t,
+        totalMatches: teamCount - 1,
+        firstOfDayCount: firstOfDayDays[t].length,
+        firstOfDayDays: firstOfDayDays[t],
+        consecutiveViolations: consecutiveByTeam[t],
+        minSameDayRest: minRestByTeam[t],
+        matchesPerDay: matchesPerDay[t],
+      };
+    });
+
+    return {
+      totalMatches: matches.length,
+      firstOfDayViolations,
+      consecutiveViolations,
+      sameDayRepeatPairs,
+      twoOrMoreRestPairs,
+      oneMatchRestPairs,
+      twoOrMoreRestPct:
+        sameDayRepeatPairs === 0
+          ? 100
+          : Math.round((twoOrMoreRestPairs / sameDayRepeatPairs) * 100),
+      warnings,
+      perTeam,
+    };
+  }
+}
