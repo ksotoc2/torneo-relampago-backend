@@ -237,8 +237,8 @@ export class UpdateMatchScoreDto {
   awayScore?: number | null;
 
   @IsOptional()
-  @IsIn(['scheduled', 'played'])
-  status?: 'scheduled' | 'played';
+  @IsIn(['scheduled', 'first_half', 'halftime', 'second_half', 'played'])
+  status?: 'scheduled' | 'first_half' | 'halftime' | 'second_half' | 'played';
 
   @IsOptional()
   @IsString()

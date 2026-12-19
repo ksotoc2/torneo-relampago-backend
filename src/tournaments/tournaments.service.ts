@@ -445,20 +445,34 @@ export class TournamentsService {
       throw new NotFoundException(`Partido #${matchId} no encontrado`);
     }
 
-    const homeScore =
+    let homeScore =
       dto.homeScore !== undefined ? dto.homeScore : match.home_score;
-    const awayScore =
+    let awayScore =
       dto.awayScore !== undefined ? dto.awayScore : match.away_score;
 
-    let status = dto.status || match.status;
-    if (homeScore !== null && awayScore !== null) {
-      status = 'played';
-    } else if (homeScore === null && awayScore === null) {
-      status = 'scheduled';
-    } else {
-      throw new BadRequestException(
-        'Debes ingresar ambos marcadores (local y visitante) o dejar ambos vacíos.',
-      );
+    let status: string = dto.status || match.status;
+
+    if (status === 'scheduled') {
+      if (homeScore !== null && awayScore !== null && !dto.status) {
+        status = 'played';
+      } else if (dto.status === 'scheduled') {
+        homeScore = null;
+        awayScore = null;
+      }
+    } else if (
+      status === 'first_half' ||
+      status === 'halftime' ||
+      status === 'second_half' ||
+      status === 'played'
+    ) {
+      if (homeScore === null && awayScore === null) {
+        homeScore = 0;
+        awayScore = 0;
+      } else if (homeScore === null || awayScore === null) {
+        throw new BadRequestException(
+          'Debes ingresar ambos marcadores (local y visitante).',
+        );
+      }
     }
 
     await this.db.update(
