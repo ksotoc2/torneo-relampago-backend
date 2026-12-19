@@ -105,6 +105,21 @@ export class CreateTournamentDto {
   sport?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  organizerSector?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  organizerDelegateOne?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  organizerDelegateTwo?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
@@ -121,6 +136,34 @@ export class CreateTournamentDto {
   @IsInt()
   @Min(0)
   lossPoints?: number;
+}
+
+export class UpdateTournamentDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(140)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  sport?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  organizerSector?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  organizerDelegateOne?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  organizerDelegateTwo?: string;
 }
 
 export class SaveFixtureOptionDto extends PreviewFixtureDto {

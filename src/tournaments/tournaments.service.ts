@@ -14,6 +14,7 @@ import {
   SaveFixtureOptionDto,
   UpdateMatchScoreDto,
   UpdateTeamsDto,
+  UpdateTournamentDto,
 } from './dto/tournament.dto';
 
 const TEAM_PALETTE = [
@@ -104,6 +105,9 @@ export class TournamentsService {
     const [tournament] = await this.db.insert('tournaments', {
       name: dto.name.trim(),
       sport: (dto.sport || 'Fútbol').trim(),
+      organizer_sector: (dto.organizerSector || '').trim(),
+      organizer_delegate_one: (dto.organizerDelegateOne || '').trim(),
+      organizer_delegate_two: (dto.organizerDelegateTwo || '').trim(),
       team_count: 6,
       days_count: 3,
       win_points: dto.winPoints ?? 3,
@@ -113,6 +117,32 @@ export class TournamentsService {
     });
 
     return this.getTournamentDetail(Number(tournament.id));
+  }
+
+  async updateTournament(id: number, dto: UpdateTournamentDto) {
+    const [existing] = await this.db.select('tournaments', { id });
+    if (!existing) {
+      throw new NotFoundException(`Campeonato #${id} no encontrado`);
+    }
+
+    const payload: Record<string, any> = {};
+    if (dto.name !== undefined) payload.name = dto.name.trim();
+    if (dto.sport !== undefined) payload.sport = dto.sport.trim();
+    if (dto.organizerSector !== undefined) {
+      payload.organizer_sector = dto.organizerSector.trim();
+    }
+    if (dto.organizerDelegateOne !== undefined) {
+      payload.organizer_delegate_one = dto.organizerDelegateOne.trim();
+    }
+    if (dto.organizerDelegateTwo !== undefined) {
+      payload.organizer_delegate_two = dto.organizerDelegateTwo.trim();
+    }
+
+    if (Object.keys(payload).length > 0) {
+      await this.db.update('tournaments', { id }, payload);
+    }
+
+    return this.getTournamentDetail(id);
   }
 
   async saveFixtureOption(tournamentId: number, dto: SaveFixtureOptionDto) {

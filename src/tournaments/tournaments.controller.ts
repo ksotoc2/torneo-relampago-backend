@@ -16,6 +16,7 @@ import {
   SaveFixtureOptionDto,
   UpdateMatchScoreDto,
   UpdateTeamsDto,
+  UpdateTournamentDto,
 } from './dto/tournament.dto';
 import { TournamentsService } from './tournaments.service';
 
@@ -43,6 +44,15 @@ export class TournamentsController {
   @UseGuards(AdminGuard)
   create(@Body() dto: CreateTournamentDto) {
     return this.tournamentsService.createTournament(dto);
+  }
+
+  @Patch(':id')
+  @UseGuards(AdminGuard)
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateTournamentDto,
+  ) {
+    return this.tournamentsService.updateTournament(id, dto);
   }
 
   @Post(':id/fixtures')
