@@ -525,3 +525,201 @@ export function generateTournamentFixture(
 
   return { matches, audit };
 }
+
+/**
+ * Generates all round-robin matches in ONE single ordered list (no day split, no times yet),
+ * optimizing so no team plays consecutive matches and maximizing >= 2 matches of rest.
+ */
+export function generateSingleListFixture(
+  teamCount: number,
+  daysCount: number,
+): FixtureGenerationResult {
+  if (teamCount < 2 || teamCount > 24) {
+    throw new BadRequestException(
+      'La cantidad de equipos debe estar entre 2 y 24.',
+    );
+  }
+  if (daysCount < 1 || daysCount > 14) {
+    throw new BadRequestException(
+      'La cantidad de días debe estar entre 1 y 14.',
+    );
+  }
+
+  const allPairs = buildAllRoundRobinPairs(teamCount);
+  const total = allPairs.length;
+
+  const evalSingleList = (assignment: Pair[]): number => {
+    const lastIdx = new Int32Array(teamCount + 1).fill(-10);
+    let cost = 0;
+    for (let i = 0; i < assignment.length; i++) {
+      const p = assignment[i];
+      for (const t of [p.home, p.away]) {
+        if (lastIdx[t] >= 0) {
+          const rest = i - lastIdx[t] - 1;
+          if (rest === 0) cost += 60_000;
+          else if (rest === 1) cost += 300;
+        }
+        lastIdx[t] = i;
+      }
+    }
+    return cost;
+  };
+
+  let bestAssignment: Pair[] = [];
+  let bestCost = Number.POSITIVE_INFINITY;
+
+  const restarts = 40;
+  for (let attempt = 0; attempt < restarts; attempt++) {
+    const remaining = shuffleInPlace([...allPairs]);
+    const current: Pair[] = [];
+    const lastIdx = new Int32Array(teamCount + 1).fill(-10);
+
+    for (let s = 0; s < total; s++) {
+      let bestIdx = 0;
+      let bestScore = Number.POSITIVE_INFINITY;
+
+      for (let idx = 0; idx < remaining.length; idx++) {
+        const p = remaining[idx];
+        let score = Math.random() * 4;
+        for (const t of [p.home, p.away]) {
+          if (lastIdx[t] >= 0) {
+            const rest = s - lastIdx[t] - 1;
+            if (rest === 0) score += 60_000;
+            else if (rest === 1) score += 300;
+          }
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = idx;
+        }
+      }
+
+      const chosen = remaining.splice(bestIdx, 1)[0];
+      const pair =
+        Math.random() < 0.5 ? chosen : { home: chosen.away, away: chosen.home };
+      current.push(pair);
+      lastIdx[pair.home] = s;
+      lastIdx[pair.away] = s;
+    }
+
+    const cost = evalSingleList(current);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestAssignment = current;
+      if (bestCost === 0) break;
+    }
+  }
+
+  // 2-opt local swap refinement
+  if (bestCost > 0 && bestAssignment.length > 2) {
+    let improved = true;
+    let passes = 0;
+    while (improved && passes < 15) {
+      improved = false;
+      passes++;
+      for (let i = 0; i < bestAssignment.length; i++) {
+        for (let j = i + 1; j < bestAssignment.length; j++) {
+          const tmp = bestAssignment[i];
+          bestAssignment[i] = bestAssignment[j];
+          bestAssignment[j] = tmp;
+
+          const newCost = evalSingleList(bestAssignment);
+          if (newCost < bestCost) {
+            bestCost = newCost;
+            improved = true;
+          } else {
+            bestAssignment[j] = bestAssignment[i];
+            bestAssignment[i] = tmp;
+          }
+        }
+      }
+    }
+  }
+
+  // Build audit on the flat sequence
+  const lastIdx: Record<number, number> = {};
+  const consecutiveByTeam: Record<number, number> = {};
+  const minRestByTeam: Record<number, number | null> = {};
+  for (let t = 1; t <= teamCount; t++) {
+    lastIdx[t] = -1;
+    consecutiveByTeam[t] = 0;
+    minRestByTeam[t] = null;
+  }
+
+  let consecutiveViolations = 0;
+  let repeatPairs = 0;
+  let twoOrMoreRestPairs = 0;
+  let oneMatchRestPairs = 0;
+
+  for (let i = 0; i < bestAssignment.length; i++) {
+    const p = bestAssignment[i];
+    for (const t of [p.home, p.away]) {
+      if (lastIdx[t] >= 0) {
+        repeatPairs++;
+        const rest = i - lastIdx[t] - 1;
+        if (minRestByTeam[t] === null || rest < minRestByTeam[t]!) {
+          minRestByTeam[t] = rest;
+        }
+        if (rest === 0) {
+          consecutiveViolations++;
+          consecutiveByTeam[t]++;
+        } else if (rest === 1) {
+          oneMatchRestPairs++;
+        } else {
+          twoOrMoreRestPairs++;
+        }
+      }
+      lastIdx[t] = i;
+    }
+  }
+
+  const perTeam: TeamRestStat[] = Array.from({ length: teamCount }, (_, i) => {
+    const t = i + 1;
+    return {
+      slotNumber: t,
+      totalMatches: teamCount - 1,
+      firstOfDayCount: 0,
+      firstOfDayDays: [],
+      consecutiveViolations: consecutiveByTeam[t],
+      minSameDayRest: minRestByTeam[t],
+      matchesPerDay: {},
+    };
+  });
+
+  const warnings: string[] = [];
+  if (consecutiveViolations > 0) {
+    warnings.push(
+      `Con ${teamCount} equipos quedaron ${consecutiveViolations} cruces seguidos inevitables.`,
+    );
+  } else if (oneMatchRestPairs > 0) {
+    warnings.push(
+      `Sin partidos seguidos; ${oneMatchRestPairs} cruce(s) tienen 1 partido de descanso.`,
+    );
+  }
+
+  const matches: GeneratedMatch[] = bestAssignment.map((p, idx) => ({
+    dayNumber: 0,
+    orderInDay: idx + 1,
+    globalOrder: idx + 1,
+    scheduledTime: '',
+    homeSlot: p.home,
+    awaySlot: p.away,
+  }));
+
+  const audit: FixtureAudit = {
+    totalMatches: matches.length,
+    firstOfDayViolations: 0,
+    consecutiveViolations,
+    sameDayRepeatPairs: repeatPairs,
+    twoOrMoreRestPairs,
+    oneMatchRestPairs,
+    twoOrMoreRestPct:
+      repeatPairs === 0
+        ? 100
+        : Math.round((twoOrMoreRestPairs / repeatPairs) * 100),
+    warnings,
+    perTeam,
+  };
+
+  return { matches, audit };
+}

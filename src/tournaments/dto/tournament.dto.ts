@@ -51,7 +51,7 @@ export class DayConfigDto {
 export class GeneratedMatchDto {
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
   dayNumber!: number;
 
   @Type(() => Number)
@@ -65,7 +65,7 @@ export class GeneratedMatchDto {
   globalOrder!: number;
 
   @IsString()
-  @Matches(/^[0-2]\d:[0-5]\d$/)
+  @Matches(/^$|^[0-2]\d:[0-5]\d$/)
   scheduledTime!: string;
 
   @Type(() => Number)
@@ -86,11 +86,18 @@ export class PreviewFixtureDto {
   @Max(24)
   teamCount!: number;
 
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(14)
+  daysCount?: number;
+
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => DayConfigDto)
-  days!: DayConfigDto[];
+  days?: DayConfigDto[];
 }
 
 export class CreateTournamentDto {
@@ -224,6 +231,20 @@ export class UpdateTeamsDto {
 }
 
 export class UpdateMatchScoreDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(14)
+  dayNumber?: number;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^$|^[0-2]\d:[0-5]\d$/, {
+    message: 'scheduledTime debe ser vacío o formato HH:MM',
+  })
+  scheduledTime?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

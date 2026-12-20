@@ -6,6 +6,7 @@ import {
 import { DatabaseService } from '../db/database.service';
 import {
   FixtureAudit,
+  generateSingleListFixture,
   generateTournamentFixture,
 } from '../fixture/fixture-generator';
 import {
@@ -18,7 +19,7 @@ import {
 } from './dto/tournament.dto';
 
 const TEAM_PALETTE = [
-  '#10b981',
+  '#f97316',
   '#2563eb',
   '#dc2626',
   '#d97706',
@@ -54,8 +55,22 @@ export interface StandingRow {
 export class TournamentsService {
   constructor(private readonly db: DatabaseService) {}
 
+  private buildDefaultDaysConfig(daysCount: number) {
+    return Array.from({ length: daysCount }, (_, i) => ({
+      dayNumber: i + 1,
+      label: `Día ${i + 1}`,
+      eventDate: null,
+      startTime: '00:00',
+      endTime: '23:59',
+      matchCount: 0,
+    }));
+  }
+
   previewFixture(dto: PreviewFixtureDto) {
-    return generateTournamentFixture(dto.teamCount, dto.days);
+    if (dto.days && dto.days.length > 0 && dto.days.some((d) => d.matchCount > 0)) {
+      return generateTournamentFixture(dto.teamCount, dto.days);
+    }
+    return generateSingleListFixture(dto.teamCount, dto.daysCount ?? 3);
   }
 
   async listTournaments() {
@@ -71,11 +86,7 @@ export class TournamentsService {
     const [days, teamSlots, matches, fixtureOptions] = await Promise.all([
       this.db.select('tournament_days', { tournament_id: id }, 'day_number.asc'),
       this.db.select('team_slots', { tournament_id: id }, 'slot_number.asc'),
-      this.db.select(
-        'matches',
-        { tournament_id: id },
-        'day_number.asc,order_in_day.asc',
-      ),
+      this.db.select('matches', { tournament_id: id }, 'global_order.asc'),
       this.db.select(
         'fixture_options',
         { tournament_id: id },
@@ -153,32 +164,39 @@ export class TournamentsService {
       throw new NotFoundException(`Campeonato #${tournamentId} no encontrado`);
     }
 
+    const daysCount =
+      dto.daysCount ?? (dto.days && dto.days.length > 0 ? dto.days.length : 3);
+    const daysConfig =
+      dto.days && dto.days.length > 0
+        ? dto.days
+        : this.buildDefaultDaysConfig(daysCount);
+
     const expectedMatches = (dto.teamCount * (dto.teamCount - 1)) / 2;
     let matchesData = dto.matches;
     let auditData = dto.audit;
 
     if (!matchesData || matchesData.length !== expectedMatches) {
-      const generated = generateTournamentFixture(dto.teamCount, dto.days);
+      const generated = generateSingleListFixture(dto.teamCount, daysCount);
       matchesData = generated.matches;
       auditData = generated.audit;
     } else if (!auditData) {
       auditData = this.computeAuditFromGenerated(
         dto.teamCount,
-        dto.days,
+        daysConfig,
         matchesData,
       );
     }
 
     const label =
       (dto.label || '').trim() ||
-      `Fixture ${dto.teamCount} equipos (${dto.days.length} días)`;
+      `Fixture ${dto.teamCount} equipos (${daysCount} días)`;
 
     await this.db.insert('fixture_options', {
       tournament_id: tournamentId,
       label,
       team_count: dto.teamCount,
-      days_count: dto.days.length,
-      days_config: dto.days,
+      days_count: daysCount,
+      days_config: daysConfig,
       matches_data: matchesData,
       audit_data: auditData,
       is_locked: false,
@@ -206,18 +224,28 @@ export class TournamentsService {
       );
     }
 
+    const daysCount =
+      dto.daysCount ??
+      (dto.days && dto.days.length > 0
+        ? dto.days.length
+        : Number(option.days_count || 3));
+    const daysConfig =
+      dto.days && dto.days.length > 0
+        ? dto.days
+        : this.buildDefaultDaysConfig(daysCount);
+
     const expectedMatches = (dto.teamCount * (dto.teamCount - 1)) / 2;
     let matchesData = dto.matches;
     let auditData = dto.audit;
 
     if (!matchesData || matchesData.length !== expectedMatches) {
-      const generated = generateTournamentFixture(dto.teamCount, dto.days);
+      const generated = generateSingleListFixture(dto.teamCount, daysCount);
       matchesData = generated.matches;
       auditData = generated.audit;
     } else if (!auditData) {
       auditData = this.computeAuditFromGenerated(
         dto.teamCount,
-        dto.days,
+        daysConfig,
         matchesData,
       );
     }
@@ -231,8 +259,8 @@ export class TournamentsService {
           option.label ||
           `Fixture ${dto.teamCount} equipos`,
         team_count: dto.teamCount,
-        days_count: dto.days.length,
-        days_config: dto.days,
+        days_count: daysCount,
+        days_config: daysConfig,
         matches_data: matchesData,
         audit_data: auditData,
       },
@@ -475,15 +503,24 @@ export class TournamentsService {
       }
     }
 
+    const updatePayload: Record<string, any> = {
+      home_score: homeScore,
+      away_score: awayScore,
+      status,
+      notes: dto.notes !== undefined ? dto.notes.trim() : match.notes,
+    };
+
+    if (dto.dayNumber !== undefined) {
+      updatePayload.day_number = dto.dayNumber;
+    }
+    if (dto.scheduledTime !== undefined) {
+      updatePayload.scheduled_time = dto.scheduledTime.trim();
+    }
+
     await this.db.update(
       'matches',
       { id: matchId, tournament_id: tournamentId },
-      {
-        home_score: homeScore,
-        away_score: awayScore,
-        status,
-        notes: dto.notes !== undefined ? dto.notes.trim() : match.notes,
-      },
+      updatePayload,
     );
 
     return this.getTournamentDetail(tournamentId);
