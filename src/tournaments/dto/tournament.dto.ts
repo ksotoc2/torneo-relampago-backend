@@ -266,3 +266,42 @@ export class UpdateMatchScoreDto {
   @MaxLength(300)
   notes?: string;
 }
+
+export class ScheduleDayInputDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  dayNumber!: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
+  label!: string;
+
+  @IsOptional()
+  @IsString()
+  eventDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^$|^[0-2]\d:[0-5]\d$/)
+  startTime?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^$|^[0-2]\d:[0-5]\d$/)
+  endTime?: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  matchCount!: number;
+}
+
+export class ApplyScheduleDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => ScheduleDayInputDto)
+  days!: ScheduleDayInputDto[];
+}

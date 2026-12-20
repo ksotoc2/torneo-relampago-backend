@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { AdminGuard } from '../auth/admin.guard';
 import {
+  ApplyScheduleDto,
   CreateTournamentDto,
   PreviewFixtureDto,
   SaveFixtureOptionDto,
@@ -90,6 +91,15 @@ export class TournamentsController {
     @Param('fixtureId', ParseIntPipe) fixtureId: number,
   ) {
     return this.tournamentsService.selectFixtureOption(id, fixtureId);
+  }
+
+  @Post(':id/schedule')
+  @UseGuards(AdminGuard)
+  applySchedule(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ApplyScheduleDto,
+  ) {
+    return this.tournamentsService.applySchedule(id, dto);
   }
 
   @Delete(':id/fixtures/:fixtureId')

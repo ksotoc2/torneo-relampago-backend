@@ -5,11 +5,13 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '../db/database.service';
 import {
+  computePunctualSchedule,
   FixtureAudit,
   generateSingleListFixture,
   generateTournamentFixture,
 } from '../fixture/fixture-generator';
 import {
+  ApplyScheduleDto,
   CreateTournamentDto,
   PreviewFixtureDto,
   SaveFixtureOptionDto,
@@ -419,6 +421,97 @@ export class TournamentsService {
           notes: '',
         })),
       );
+    }
+
+    return this.getTournamentDetail(tournamentId);
+  }
+
+  async applySchedule(tournamentId: number, dto: ApplyScheduleDto) {
+    const [tournament] = await this.db.select('tournaments', {
+      id: tournamentId,
+    });
+    if (!tournament) {
+      throw new NotFoundException(`Campeonato #${tournamentId} no encontrado`);
+    }
+
+    const matches = await this.db.select(
+      'matches',
+      { tournament_id: tournamentId },
+      'global_order.asc',
+    );
+    if (matches.length === 0) {
+      throw new BadRequestException(
+        'Primero debes seleccionar un fixture oficial antes de programar días y horarios.',
+      );
+    }
+
+    const sortedDays = [...dto.days].sort((a, b) => a.dayNumber - b.dayNumber);
+    const totalAssigned = sortedDays.reduce(
+      (sum, d) => sum + Number(d.matchCount),
+      0,
+    );
+    if (totalAssigned !== matches.length) {
+      throw new BadRequestException(
+        `La suma de partidos por día (${totalAssigned}) debe ser igual al total de partidos del fixture oficial (${matches.length}).`,
+      );
+    }
+
+    // Validate time ranges before mutating any rows
+    const perDayTimes: string[][] = sortedDays.map((d, idx) => {
+      const start = (d.startTime || '').trim();
+      const end = (d.endTime || '').trim();
+      if (start && end && d.matchCount > 0) {
+        return computePunctualSchedule(start, end, d.matchCount);
+      }
+      if ((start && !end) || (!start && end)) {
+        throw new BadRequestException(
+          `En ${d.label || `Día ${idx + 1}`}, ingresa tanto hora de inicio como hora de fin, o deja ambas vacías para horarios manuales.`,
+        );
+      }
+      return [];
+    });
+
+    await this.db.delete('tournament_days', { tournament_id: tournamentId });
+    await this.db.insert(
+      'tournament_days',
+      sortedDays.map((d, idx) => ({
+        tournament_id: tournamentId,
+        day_number: idx + 1,
+        label: (d.label || '').trim() || `Día ${idx + 1}`,
+        event_date: d.eventDate ? d.eventDate.trim() : null,
+        start_time: (d.startTime || '').trim() || '00:00',
+        end_time: (d.endTime || '').trim() || '23:59',
+        match_count: Number(d.matchCount),
+      })),
+    );
+
+    await this.db.update(
+      'tournaments',
+      { id: tournamentId },
+      {
+        days_count: sortedDays.length,
+        updated_at: new Date().toISOString(),
+      },
+    );
+
+    let cursor = 0;
+    for (let dayIdx = 0; dayIdx < sortedDays.length; dayIdx++) {
+      const dayNum = dayIdx + 1;
+      const count = Number(sortedDays[dayIdx].matchCount);
+      const times = perDayTimes[dayIdx];
+      for (let i = 0; i < count; i++) {
+        const match = matches[cursor++];
+        if (!match) break;
+        await this.db.update(
+          'matches',
+          { id: match.id, tournament_id: tournamentId },
+          {
+            day_number: dayNum,
+            order_in_day: i + 1,
+            scheduled_time: times[i] ?? '',
+          },
+        );
+      }
     }
 
     return this.getTournamentDetail(tournamentId);
