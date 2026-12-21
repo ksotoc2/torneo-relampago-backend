@@ -548,6 +548,18 @@ export function generateSingleListFixture(
   const allPairs = buildAllRoundRobinPairs(teamCount);
   const total = allPairs.length;
 
+  // Fixed opening matches: 1 vs 2, 3 vs 4, 5 vs 6, ...
+  const openingPairs: Pair[] = [];
+  const openingKeys = new Set<string>();
+  for (let t = 1; t + 1 <= teamCount; t += 2) {
+    openingPairs.push({ home: t, away: t + 1 });
+    openingKeys.add(`${t}-${t + 1}`);
+  }
+  const openingCount = openingPairs.length;
+  const remainingBasePairs = allPairs.filter(
+    (p) => !openingKeys.has(`${p.home}-${p.away}`),
+  );
+
   const evalSingleList = (assignment: Pair[]): number => {
     const lastIdx = new Int32Array(teamCount + 1).fill(-10);
     let cost = 0;
@@ -570,11 +582,16 @@ export function generateSingleListFixture(
 
   const restarts = 40;
   for (let attempt = 0; attempt < restarts; attempt++) {
-    const remaining = shuffleInPlace([...allPairs]);
-    const current: Pair[] = [];
+    const remaining = shuffleInPlace([...remainingBasePairs]);
+    const current: Pair[] = openingPairs.map((p) => ({ ...p }));
     const lastIdx = new Int32Array(teamCount + 1).fill(-10);
 
-    for (let s = 0; s < total; s++) {
+    for (let i = 0; i < openingCount; i++) {
+      lastIdx[current[i].home] = i;
+      lastIdx[current[i].away] = i;
+    }
+
+    for (let s = openingCount; s < total; s++) {
       let bestIdx = 0;
       let bestScore = Number.POSITIVE_INFINITY;
 
@@ -586,6 +603,9 @@ export function generateSingleListFixture(
             const rest = s - lastIdx[t] - 1;
             if (rest === 0) score += 60_000;
             else if (rest === 1) score += 300;
+          } else {
+            // Prioritize an odd leftover team (e.g. Equipo 7) so it debuts right after the opening pairs
+            score -= 50;
           }
         }
         if (score < bestScore) {
@@ -610,14 +630,14 @@ export function generateSingleListFixture(
     }
   }
 
-  // 2-opt local swap refinement
-  if (bestCost > 0 && bestAssignment.length > 2) {
+  // 2-opt local swap refinement (only among non-opening matches so 1v2, 3v4, 5v6... stay fixed)
+  if (bestCost > 0 && bestAssignment.length > openingCount + 1) {
     let improved = true;
     let passes = 0;
     while (improved && passes < 15) {
       improved = false;
       passes++;
-      for (let i = 0; i < bestAssignment.length; i++) {
+      for (let i = openingCount; i < bestAssignment.length; i++) {
         for (let j = i + 1; j < bestAssignment.length; j++) {
           const tmp = bestAssignment[i];
           bestAssignment[i] = bestAssignment[j];
