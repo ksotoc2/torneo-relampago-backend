@@ -7,12 +7,15 @@ import { DatabaseService } from '../db/database.service';
 import {
   computePunctualSchedule,
   FixtureAudit,
+  generateDayDraw,
   generateSingleListFixture,
   generateTournamentFixture,
 } from '../fixture/fixture-generator';
 import {
+  AddManualMatchDto,
   ApplyScheduleDto,
   CreateTournamentDto,
+  DrawDayMatchesDto,
   PreviewFixtureDto,
   SaveFixtureOptionDto,
   UpdateMatchScoreDto,
@@ -514,6 +517,318 @@ export class TournamentsService {
       }
     }
 
+    return this.getTournamentDetail(tournamentId);
+  }
+
+  private async ensureDayRow(
+    tournamentId: number,
+    dayNumber: number,
+    opts?: {
+      label?: string;
+      eventDate?: string | null;
+      startTime?: string;
+      endTime?: string;
+      matchCount?: number;
+    },
+  ) {
+    const [existing] = await this.db.select('tournament_days', {
+      tournament_id: tournamentId,
+      day_number: dayNumber,
+    });
+
+    if (existing) {
+      const patch: Record<string, any> = {};
+      if (opts?.label !== undefined && opts.label.trim()) {
+        patch.label = opts.label.trim();
+      }
+      if (opts?.eventDate !== undefined) {
+        patch.event_date = opts.eventDate ? opts.eventDate.trim() : null;
+      }
+      if (opts?.startTime !== undefined) {
+        patch.start_time = opts.startTime.trim() || '00:00';
+      }
+      if (opts?.endTime !== undefined) {
+        patch.end_time = opts.endTime.trim() || '23:59';
+      }
+      if (opts?.matchCount !== undefined) {
+        patch.match_count = opts.matchCount;
+      }
+      if (Object.keys(patch).length > 0) {
+        await this.db.update(
+          'tournament_days',
+          { id: existing.id, tournament_id: tournamentId },
+          patch,
+        );
+      }
+    } else {
+      await this.db.insert('tournament_days', {
+        tournament_id: tournamentId,
+        day_number: dayNumber,
+        label: opts?.label?.trim() || `Día ${dayNumber}`,
+        event_date: opts?.eventDate ? opts.eventDate.trim() : null,
+        start_time: opts?.startTime?.trim() || '00:00',
+        end_time: opts?.endTime?.trim() || '23:59',
+        match_count: opts?.matchCount ?? 0,
+      });
+    }
+  }
+
+  private async resequenceTournamentMatches(tournamentId: number) {
+    const allMatches = await this.db.select(
+      'matches',
+      { tournament_id: tournamentId },
+      'day_number.asc,order_in_day.asc,id.asc',
+    );
+
+    const perDayCounter = new Map<number, number>();
+    let globalOrder = 1;
+    let maxDay = 1;
+
+    for (const m of allMatches) {
+      const d = Number(m.day_number);
+      if (d > maxDay) maxDay = d;
+      const nextInDay = (perDayCounter.get(d) ?? 0) + 1;
+      perDayCounter.set(d, nextInDay);
+
+      if (
+        Number(m.order_in_day) !== nextInDay ||
+        Number(m.global_order) !== globalOrder
+      ) {
+        await this.db.update(
+          'matches',
+          { id: m.id, tournament_id: tournamentId },
+          { order_in_day: nextInDay, global_order: globalOrder },
+        );
+      }
+      globalOrder++;
+    }
+
+    const days = await this.db.select(
+      'tournament_days',
+      { tournament_id: tournamentId },
+      'day_number.asc',
+    );
+    for (const day of days) {
+      const dNum = Number(day.day_number);
+      if (dNum > maxDay) maxDay = dNum;
+      const cnt = perDayCounter.get(dNum) ?? 0;
+      if (Number(day.match_count) !== cnt) {
+        await this.db.update(
+          'tournament_days',
+          { id: day.id, tournament_id: tournamentId },
+          { match_count: cnt },
+        );
+      }
+    }
+
+    await this.db.update(
+      'tournaments',
+      { id: tournamentId },
+      { days_count: maxDay, updated_at: new Date().toISOString() },
+    );
+  }
+
+  async addManualMatch(
+    tournamentId: number,
+    dayNumber: number,
+    dto: AddManualMatchDto,
+  ) {
+    if (dayNumber < 1 || dayNumber > 14) {
+      throw new BadRequestException('El número de día debe estar entre 1 y 14.');
+    }
+    const [tournament] = await this.db.select('tournaments', {
+      id: tournamentId,
+    });
+    if (!tournament) {
+      throw new NotFoundException(`Campeonato #${tournamentId} no encontrado`);
+    }
+
+    const teamCount = Number(tournament.team_count);
+    if (
+      dto.homeSlot < 1 ||
+      dto.homeSlot > teamCount ||
+      dto.awaySlot < 1 ||
+      dto.awaySlot > teamCount
+    ) {
+      throw new BadRequestException(
+        `Los equipos deben estar entre 1 y ${teamCount}.`,
+      );
+    }
+    if (dto.homeSlot === dto.awaySlot) {
+      throw new BadRequestException(
+        'Un equipo no puede jugar contra sí mismo.',
+      );
+    }
+
+    const existingMatches = await this.db.select(
+      'matches',
+      { tournament_id: tournamentId },
+      'day_number.asc,order_in_day.asc',
+    );
+    const reqA = Math.min(dto.homeSlot, dto.awaySlot);
+    const reqB = Math.max(dto.homeSlot, dto.awaySlot);
+    const duplicate = existingMatches.find((m) => {
+      const a = Math.min(Number(m.home_slot), Number(m.away_slot));
+      const b = Math.max(Number(m.home_slot), Number(m.away_slot));
+      return a === reqA && b === reqB;
+    });
+    if (duplicate) {
+      throw new BadRequestException(
+        `Estos dos equipos ya tienen un partido programado (Día ${duplicate.day_number}).`,
+      );
+    }
+
+    await this.ensureDayRow(tournamentId, dayNumber, {
+      label: dto.label,
+      eventDate: dto.eventDate,
+    });
+
+    const dayMatches = existingMatches.filter(
+      (m) => Number(m.day_number) === dayNumber,
+    );
+    const nextOrderInDay = dayMatches.length + 1;
+    const nextGlobalOrder = existingMatches.length + 1;
+
+    await this.db.insert('matches', {
+      tournament_id: tournamentId,
+      day_number: dayNumber,
+      order_in_day: nextOrderInDay,
+      global_order: nextGlobalOrder,
+      scheduled_time: (dto.scheduledTime || '').trim(),
+      home_slot: dto.homeSlot,
+      away_slot: dto.awaySlot,
+      status: 'scheduled',
+      notes: (dto.notes || '').trim(),
+    });
+
+    await this.resequenceTournamentMatches(tournamentId);
+    return this.getTournamentDetail(tournamentId);
+  }
+
+  async drawDayMatches(
+    tournamentId: number,
+    dayNumber: number,
+    dto: DrawDayMatchesDto,
+  ) {
+    if (dayNumber < 1 || dayNumber > 14) {
+      throw new BadRequestException('El número de día debe estar entre 1 y 14.');
+    }
+    const [tournament] = await this.db.select('tournaments', {
+      id: tournamentId,
+    });
+    if (!tournament) {
+      throw new NotFoundException(`Campeonato #${tournamentId} no encontrado`);
+    }
+
+    const teamCount = Number(tournament.team_count);
+    const existingMatches = await this.db.select(
+      'matches',
+      { tournament_id: tournamentId },
+      'day_number.asc,order_in_day.asc',
+    );
+
+    const targetDayMatches = existingMatches.filter(
+      (m) => Number(m.day_number) === dayNumber,
+    );
+    const hasStarted = targetDayMatches.some((m) => m.status !== 'scheduled');
+    if (hasStarted) {
+      throw new BadRequestException(
+        `El Día ${dayNumber} ya tiene partidos en curso o finalizados. Edítalos o elimínalos manualmente antes de volver a sortear.`,
+      );
+    }
+
+    const start = (dto.startTime || '').trim();
+    const end = (dto.endTime || '').trim();
+    if ((start && !end) || (!start && end)) {
+      throw new BadRequestException(
+        'Ingresa tanto hora de inicio como hora de fin, o deja ambas vacías para horarios manuales.',
+      );
+    }
+
+    const otherDayMatches = existingMatches.filter(
+      (m) => Number(m.day_number) !== dayNumber,
+    );
+    const usedPairKeys = new Set<string>();
+    const firstOfDayUsedTeams = new Set<number>();
+    for (const m of otherDayMatches) {
+      const a = Math.min(Number(m.home_slot), Number(m.away_slot));
+      const b = Math.max(Number(m.home_slot), Number(m.away_slot));
+      usedPairKeys.add(`${a}-${b}`);
+      if (Number(m.order_in_day) === 1 && Number(m.day_number) > 0) {
+        firstOfDayUsedTeams.add(Number(m.home_slot));
+        firstOfDayUsedTeams.add(Number(m.away_slot));
+      }
+    }
+
+    const drawn = generateDayDraw(
+      teamCount,
+      usedPairKeys,
+      dto.matchCount,
+      firstOfDayUsedTeams,
+    );
+    const times =
+      start && end ? computePunctualSchedule(start, end, drawn.length) : [];
+
+    // Replace unstarted matches of this day
+    if (targetDayMatches.length > 0) {
+      await this.db.delete('matches', {
+        tournament_id: tournamentId,
+        day_number: dayNumber,
+      });
+    }
+
+    await this.ensureDayRow(tournamentId, dayNumber, {
+      label: dto.label,
+      eventDate: dto.eventDate,
+      startTime: start || '00:00',
+      endTime: end || '23:59',
+      matchCount: drawn.length,
+    });
+
+    await this.db.insert(
+      'matches',
+      drawn.map((p, idx) => ({
+        tournament_id: tournamentId,
+        day_number: dayNumber,
+        order_in_day: idx + 1,
+        global_order: idx + 1,
+        scheduled_time: times[idx] ?? '',
+        home_slot: p.home,
+        away_slot: p.away,
+        status: 'scheduled',
+        notes: '',
+      })),
+    );
+
+    await this.resequenceTournamentMatches(tournamentId);
+    return this.getTournamentDetail(tournamentId);
+  }
+
+  async clearDayMatches(tournamentId: number, dayNumber: number) {
+    const [tournament] = await this.db.select('tournaments', {
+      id: tournamentId,
+    });
+    if (!tournament) {
+      throw new NotFoundException(`Campeonato #${tournamentId} no encontrado`);
+    }
+
+    await this.db.delete('matches', {
+      tournament_id: tournamentId,
+      day_number: dayNumber,
+    });
+    await this.resequenceTournamentMatches(tournamentId);
+    return this.getTournamentDetail(tournamentId);
+  }
+
+  async deleteMatch(tournamentId: number, matchId: number) {
+    const deleted = await this.db.delete('matches', {
+      id: matchId,
+      tournament_id: tournamentId,
+    });
+    if (deleted.length === 0) {
+      throw new NotFoundException(`Partido #${matchId} no encontrado`);
+    }
+    await this.resequenceTournamentMatches(tournamentId);
     return this.getTournamentDetail(tournamentId);
   }
 

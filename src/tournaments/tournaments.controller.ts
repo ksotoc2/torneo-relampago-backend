@@ -11,8 +11,10 @@ import {
 } from '@nestjs/common';
 import { AdminGuard } from '../auth/admin.guard';
 import {
+  AddManualMatchDto,
   ApplyScheduleDto,
   CreateTournamentDto,
+  DrawDayMatchesDto,
   PreviewFixtureDto,
   SaveFixtureOptionDto,
   UpdateMatchScoreDto,
@@ -102,6 +104,35 @@ export class TournamentsController {
     return this.tournamentsService.applySchedule(id, dto);
   }
 
+  @Post(':id/days/:dayNumber/matches')
+  @UseGuards(AdminGuard)
+  addManualMatch(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('dayNumber', ParseIntPipe) dayNumber: number,
+    @Body() dto: AddManualMatchDto,
+  ) {
+    return this.tournamentsService.addManualMatch(id, dayNumber, dto);
+  }
+
+  @Post(':id/days/:dayNumber/draw')
+  @UseGuards(AdminGuard)
+  drawDayMatches(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('dayNumber', ParseIntPipe) dayNumber: number,
+    @Body() dto: DrawDayMatchesDto,
+  ) {
+    return this.tournamentsService.drawDayMatches(id, dayNumber, dto);
+  }
+
+  @Delete(':id/days/:dayNumber/matches')
+  @UseGuards(AdminGuard)
+  clearDayMatches(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('dayNumber', ParseIntPipe) dayNumber: number,
+  ) {
+    return this.tournamentsService.clearDayMatches(id, dayNumber);
+  }
+
   @Delete(':id/fixtures/:fixtureId')
   @UseGuards(AdminGuard)
   deleteFixture(
@@ -128,6 +159,15 @@ export class TournamentsController {
     @Body() dto: UpdateMatchScoreDto,
   ) {
     return this.tournamentsService.updateMatchScore(id, matchId, dto);
+  }
+
+  @Delete(':id/matches/:matchId')
+  @UseGuards(AdminGuard)
+  deleteMatch(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('matchId', ParseIntPipe) matchId: number,
+  ) {
+    return this.tournamentsService.deleteMatch(id, matchId);
   }
 
   @Delete(':id')

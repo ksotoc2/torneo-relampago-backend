@@ -743,3 +743,157 @@ export function generateSingleListFixture(
 
   return { matches, audit };
 }
+
+/**
+ * Draws `matchCount` matches for a single day from the remaining unscheduled
+ * round-robin pairings, balancing team workload, avoiding repeat first-of-day
+ * starters, avoiding consecutive matches, and maximizing >= 2 matches of rest.
+ */
+export function generateDayDraw(
+  teamCount: number,
+  usedPairKeys: Set<string>,
+  matchCount: number,
+  firstOfDayUsedTeams: Set<number> = new Set(),
+): Array<{ home: number; away: number }> {
+  const allPairs = buildAllRoundRobinPairs(teamCount);
+  const available = allPairs.filter((p) => {
+    const a = Math.min(p.home, p.away);
+    const b = Math.max(p.home, p.away);
+    return !usedPairKeys.has(`${a}-${b}`);
+  });
+
+  if (available.length === 0) {
+    throw new BadRequestException(
+      'Ya están programados todos los cruces posibles de todos contra todos.',
+    );
+  }
+  if (matchCount < 1 || matchCount > available.length) {
+    throw new BadRequestException(
+      `Solo quedan ${available.length} cruce(s) disponibles por programar.`,
+    );
+  }
+
+  const maxTargetPerTeam = Math.ceil((2 * matchCount) / teamCount);
+
+  const evalDay = (seq: Pair[]): number => {
+    const lastIdx = new Int32Array(teamCount + 1).fill(-10);
+    const count = new Int32Array(teamCount + 1);
+    let cost = 0;
+
+    if (seq.length > 0) {
+      if (firstOfDayUsedTeams.has(seq[0].home)) cost += 5_000;
+      if (firstOfDayUsedTeams.has(seq[0].away)) cost += 5_000;
+    }
+
+    for (let i = 0; i < seq.length; i++) {
+      const p = seq[i];
+      for (const t of [p.home, p.away]) {
+        count[t]++;
+        if (lastIdx[t] >= 0) {
+          const rest = i - lastIdx[t] - 1;
+          if (rest === 0) cost += 60_000;
+          else if (rest === 1) cost += 300;
+        }
+        lastIdx[t] = i;
+      }
+    }
+
+    let minC = Number.POSITIVE_INFINITY;
+    let maxC = 0;
+    for (let t = 1; t <= teamCount; t++) {
+      if (count[t] < minC) minC = count[t];
+      if (count[t] > maxC) maxC = count[t];
+      if (count[t] > maxTargetPerTeam) {
+        cost += (count[t] - maxTargetPerTeam) * 2_000;
+      }
+    }
+    if (maxC - minC > 1) {
+      cost += (maxC - minC - 1) * 1_500;
+    }
+
+    return cost;
+  };
+
+  let bestSeq: Pair[] = [];
+  let bestCost = Number.POSITIVE_INFINITY;
+
+  const restarts = 60;
+  for (let attempt = 0; attempt < restarts; attempt++) {
+    const pool = shuffleInPlace([...available]);
+    const current: Pair[] = [];
+    const lastIdx = new Int32Array(teamCount + 1).fill(-10);
+    const count = new Int32Array(teamCount + 1);
+
+    for (let s = 0; s < matchCount; s++) {
+      let bestIdx = 0;
+      let bestScore = Number.POSITIVE_INFINITY;
+
+      for (let idx = 0; idx < pool.length; idx++) {
+        const p = pool[idx];
+        let score = Math.random() * 5;
+
+        if (s === 0) {
+          if (firstOfDayUsedTeams.has(p.home)) score += 5_000;
+          if (firstOfDayUsedTeams.has(p.away)) score += 5_000;
+        }
+
+        for (const t of [p.home, p.away]) {
+          score += count[t] * 120;
+          if (count[t] >= maxTargetPerTeam) score += 2_000;
+          if (lastIdx[t] >= 0) {
+            const rest = s - lastIdx[t] - 1;
+            if (rest === 0) score += 60_000;
+            else if (rest === 1) score += 300;
+          }
+        }
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = idx;
+        }
+      }
+
+      const chosen = pool.splice(bestIdx, 1)[0];
+      const pair =
+        Math.random() < 0.5 ? chosen : { home: chosen.away, away: chosen.home };
+      current.push(pair);
+      lastIdx[pair.home] = s;
+      lastIdx[pair.away] = s;
+      count[pair.home]++;
+      count[pair.away]++;
+    }
+
+    const cost = evalDay(current);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestSeq = current;
+      if (bestCost === 0) break;
+    }
+  }
+
+  if (bestCost > 0 && bestSeq.length > 2) {
+    let improved = true;
+    let passes = 0;
+    while (improved && passes < 15) {
+      improved = false;
+      passes++;
+      for (let i = 0; i < bestSeq.length; i++) {
+        for (let j = i + 1; j < bestSeq.length; j++) {
+          const tmp = bestSeq[i];
+          bestSeq[i] = bestSeq[j];
+          bestSeq[j] = tmp;
+          const newCost = evalDay(bestSeq);
+          if (newCost < bestCost) {
+            bestCost = newCost;
+            improved = true;
+          } else {
+            bestSeq[j] = bestSeq[i];
+            bestSeq[i] = tmp;
+          }
+        }
+      }
+    }
+  }
+
+  return bestSeq;
+}

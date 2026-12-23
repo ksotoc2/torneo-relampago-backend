@@ -305,3 +305,62 @@ export class ApplyScheduleDto {
   @Type(() => ScheduleDayInputDto)
   days!: ScheduleDayInputDto[];
 }
+
+export class AddManualMatchDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  homeSlot!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  awaySlot!: number;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^$|^[0-2]\d:[0-5]\d$/, {
+    message: 'scheduledTime debe ser vacío o formato HH:MM',
+  })
+  scheduledTime?: string;
+
+  @IsOptional()
+  @IsString()
+  eventDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  label?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  notes?: string;
+}
+
+export class DrawDayMatchesDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  matchCount!: number;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^$|^[0-2]\d:[0-5]\d$/)
+  startTime?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^$|^[0-2]\d:[0-5]\d$/)
+  endTime?: string;
+
+  @IsOptional()
+  @IsString()
+  eventDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  label?: string;
+}
