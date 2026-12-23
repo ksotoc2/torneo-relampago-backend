@@ -628,6 +628,28 @@ export class TournamentsService {
     );
   }
 
+  private assertPreviousDayCompleted(
+    existingMatches: any[],
+    dayNumber: number,
+  ) {
+    if (dayNumber <= 1) return;
+    const prevDay = dayNumber - 1;
+    const prevMatches = existingMatches.filter(
+      (m) => Number(m.day_number) === prevDay,
+    );
+    if (prevMatches.length === 0) {
+      throw new BadRequestException(
+        `Primero debes armar y finalizar los partidos del Día ${prevDay} antes de crear el fixture del Día ${dayNumber}.`,
+      );
+    }
+    const unfinished = prevMatches.filter((m) => m.status !== 'played').length;
+    if (unfinished > 0) {
+      throw new BadRequestException(
+        `No puedes crear el fixture del Día ${dayNumber} mientras queden ${unfinished} partido(s) sin finalizar en el Día ${prevDay}.`,
+      );
+    }
+  }
+
   async addManualMatch(
     tournamentId: number,
     dayNumber: number,
@@ -665,6 +687,8 @@ export class TournamentsService {
       { tournament_id: tournamentId },
       'day_number.asc,order_in_day.asc',
     );
+    this.assertPreviousDayCompleted(existingMatches, dayNumber);
+
     const reqA = Math.min(dto.homeSlot, dto.awaySlot);
     const reqB = Math.max(dto.homeSlot, dto.awaySlot);
     const duplicate = existingMatches.find((m) => {
@@ -726,6 +750,7 @@ export class TournamentsService {
       { tournament_id: tournamentId },
       'day_number.asc,order_in_day.asc',
     );
+    this.assertPreviousDayCompleted(existingMatches, dayNumber);
 
     const targetDayMatches = existingMatches.filter(
       (m) => Number(m.day_number) === dayNumber,
