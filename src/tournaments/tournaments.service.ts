@@ -50,6 +50,7 @@ export interface StandingRow {
   won: number;
   drawn: number;
   lost: number;
+  suspended: number;
   goalsFor: number;
   goalsAgainst: number;
   goalDiff: number;
@@ -1023,6 +1024,7 @@ export class TournamentsService {
         won: 0,
         drawn: 0,
         lost: 0,
+        suspended: 0,
         goalsFor: 0,
         goalsAgainst: 0,
         goalDiff: 0,
@@ -1039,6 +1041,8 @@ export class TournamentsService {
         if (!home || !away) continue;
         home.played++;
         away.played++;
+        home.suspended++;
+        away.suspended++;
         home.yellowCards += Number(m.home_yellow_cards ?? 0);
         away.yellowCards += Number(m.away_yellow_cards ?? 0);
         home.redCards += Number(m.home_red_cards ?? 0);
