@@ -258,8 +258,32 @@ export class UpdateMatchScoreDto {
   awayScore?: number | null;
 
   @IsOptional()
-  @IsIn(['scheduled', 'first_half', 'halftime', 'second_half', 'played'])
-  status?: 'scheduled' | 'first_half' | 'halftime' | 'second_half' | 'played';
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  homeYellowCards?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  awayYellowCards?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  homeRedCards?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  awayRedCards?: number;
+
+  @IsOptional()
+  @IsIn(['scheduled', 'first_half', 'halftime', 'second_half', 'played', 'suspended'])
+  status?: 'scheduled' | 'first_half' | 'halftime' | 'second_half' | 'played' | 'suspended';
 
   @IsOptional()
   @IsString()

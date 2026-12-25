@@ -53,6 +53,8 @@ export interface StandingRow {
   goalsFor: number;
   goalsAgainst: number;
   goalDiff: number;
+  yellowCards: number;
+  redCards: number;
   points: number;
 }
 
@@ -642,7 +644,9 @@ export class TournamentsService {
         `Primero debes armar y finalizar los partidos del Día ${prevDay} antes de crear el fixture del Día ${dayNumber}.`,
       );
     }
-    const unfinished = prevMatches.filter((m) => m.status !== 'played').length;
+    const unfinished = prevMatches.filter(
+      (m) => m.status !== 'played' && m.status !== 'suspended',
+    ).length;
     if (unfinished > 0) {
       throw new BadRequestException(
         `No puedes crear el fixture del Día ${dayNumber} mientras queden ${unfinished} partido(s) sin finalizar en el Día ${prevDay}.`,
@@ -913,13 +917,37 @@ export class TournamentsService {
 
     let status: string = dto.status || match.status;
 
+    let homeYellowCards =
+      dto.homeYellowCards !== undefined
+        ? dto.homeYellowCards
+        : Number(match.home_yellow_cards ?? 0);
+    let awayYellowCards =
+      dto.awayYellowCards !== undefined
+        ? dto.awayYellowCards
+        : Number(match.away_yellow_cards ?? 0);
+    let homeRedCards =
+      dto.homeRedCards !== undefined
+        ? dto.homeRedCards
+        : Number(match.home_red_cards ?? 0);
+    let awayRedCards =
+      dto.awayRedCards !== undefined
+        ? dto.awayRedCards
+        : Number(match.away_red_cards ?? 0);
+
     if (status === 'scheduled') {
       if (homeScore !== null && awayScore !== null && !dto.status) {
         status = 'played';
       } else if (dto.status === 'scheduled') {
         homeScore = null;
         awayScore = null;
+        homeYellowCards = 0;
+        awayYellowCards = 0;
+        homeRedCards = 0;
+        awayRedCards = 0;
       }
+    } else if (status === 'suspended') {
+      homeScore = null;
+      awayScore = null;
     } else if (
       status === 'first_half' ||
       status === 'halftime' ||
@@ -939,6 +967,10 @@ export class TournamentsService {
     const updatePayload: Record<string, any> = {
       home_score: homeScore,
       away_score: awayScore,
+      home_yellow_cards: Math.max(0, Number(homeYellowCards) || 0),
+      away_yellow_cards: Math.max(0, Number(awayYellowCards) || 0),
+      home_red_cards: Math.max(0, Number(homeRedCards) || 0),
+      away_red_cards: Math.max(0, Number(awayRedCards) || 0),
       status,
       notes: dto.notes !== undefined ? dto.notes.trim() : match.notes,
     };
@@ -994,11 +1026,26 @@ export class TournamentsService {
         goalsFor: 0,
         goalsAgainst: 0,
         goalDiff: 0,
+        yellowCards: 0,
+        redCards: 0,
         points: 0,
       });
     }
 
     for (const m of matches) {
+      if (m.status === 'suspended') {
+        const home = map.get(Number(m.home_slot));
+        const away = map.get(Number(m.away_slot));
+        if (!home || !away) continue;
+        home.played++;
+        away.played++;
+        home.yellowCards += Number(m.home_yellow_cards ?? 0);
+        away.yellowCards += Number(m.away_yellow_cards ?? 0);
+        home.redCards += Number(m.home_red_cards ?? 0);
+        away.redCards += Number(m.away_red_cards ?? 0);
+        continue;
+      }
+
       if (
         m.status !== 'played' ||
         m.home_score === null ||
@@ -1019,6 +1066,10 @@ export class TournamentsService {
       home.goalsAgainst += as;
       away.goalsFor += as;
       away.goalsAgainst += hs;
+      home.yellowCards += Number(m.home_yellow_cards ?? 0);
+      away.yellowCards += Number(m.away_yellow_cards ?? 0);
+      home.redCards += Number(m.home_red_cards ?? 0);
+      away.redCards += Number(m.away_red_cards ?? 0);
 
       if (hs > as) {
         home.won++;
@@ -1045,6 +1096,8 @@ export class TournamentsService {
       if (b.points !== a.points) return b.points - a.points;
       if (b.goalDiff !== a.goalDiff) return b.goalDiff - a.goalDiff;
       if (b.goalsFor !== a.goalsFor) return b.goalsFor - a.goalsFor;
+      if (a.redCards !== b.redCards) return a.redCards - b.redCards;
+      if (a.yellowCards !== b.yellowCards) return a.yellowCards - b.yellowCards;
       return a.slotNumber - b.slotNumber;
     });
   }
